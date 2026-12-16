@@ -32,6 +32,13 @@ class Settings(BaseSettings):
     # so neighborhoods whose typical week has 0 cases are not flagged for
     # fractions of a case.
     risk_min_cases: float = 1.0
+    # Model configurations ("<input>_lag<lag>", e.g. "edi_lag6") allowed to set
+    # the risk level from their forecast. Only list one that met the criterion
+    # in docs/REPRODUCTION.md (python -m src.ml.backtest_combine checks it).
+    # For every other configuration the risk level comes from the cases
+    # observed in the as-of week, and forecasts are shown as experimental.
+    # In .env as a JSON list, e.g.  RISK_FORECAST_CONFIGS=["edi_lag6"]
+    risk_forecast_configs: list[str] = []
 
     # ── Auth (RN07) ───────────────────────────────────────────────────────────
     # Required, no default: tokens signed with a known key can be forged.

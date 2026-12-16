@@ -112,12 +112,21 @@ Quantas semanas à frente cada lag alcança, usando só dados já observados:
 
 ### Nível de risco
 
-`risk_level` compara a semana de pico da previsão com o **próprio histórico** da área até a
-semana `as_of`:
+`risk_level` compara um número de casos semanais com o **próprio histórico** da área até a
+semana `as_of`. Qual número, `risk_source` diz:
+
+- `observed` (padrão): os casos **observados** na semana `as_of`. Enquanto nenhuma configuração
+  do modelo passa no critério de [REPRODUCTION.md](REPRODUCTION.md#criteria-fixed-before-the-full-backtest),
+  o risco vem dos dados e a previsão é mostrada como experimental.
+- `forecast`: a semana de pico da previsão. Só para configurações listadas em
+  `RISK_FORECAST_CONFIGS` (ex.: `["edi_lag6"]`), depois de passarem no critério
+  (`python -m src.ml.backtest_combine` verifica).
+
+Limites:
 
 - acima do percentil 50 do histórico: `moderate`;
 - acima do percentil 90: `high`;
-- menos de 1 caso previsto: sempre `low`.
+- menos de 1 caso (observado ou previsto, conforme `risk_source`): sempre `low`.
 
 Os percentis e o mínimo são configuráveis (`RISK_PERCENTILES`, `RISK_MIN_CASES`), e cada
 previsão devolve os limites usados em `risk_thresholds`. São valores provisórios até a equipe
@@ -147,7 +156,8 @@ explicando o que falta.
 - a previsão da cidade;
 - `map`: um ponto por bairro, com coordenadas, casos da semana, previsão da próxima semana,
   previsão de pico e nível de risco;
-- `alerts`: um cartão por bairro em risco moderado ou alto, com uma explicação em texto.
+- `alerts`: um cartão por bairro em risco moderado ou alto, com uma explicação em texto;
+- `risk_source`: de onde vêm os níveis de risco do mapa e dos alertas (veja Nível de risco).
 
 ## `/resultados`
 
