@@ -198,7 +198,11 @@ class ForecastOut(BaseModel):
     generated_at:  datetime
     in_sample:     bool = False     # True if a target week was in the model's training period
                                     # (the model saw that outcome; not a fair test)
-    risk_level:    str              # "high" | "moderate" | "low", from the highest forecast week
+    risk_level:    str              # "high" | "moderate" | "low"
+    risk_source:   str = "observed" # what risk_level compares with the area's history:
+                                    # "observed" = cases in the as-of week (the forecast is experimental),
+                                    # "forecast" = the highest forecast week (configuration in
+                                    # settings.risk_forecast_configs, i.e. validated by backtest)
     risk_thresholds: Optional[RiskThresholdsOut] = None
     series:        list[ForecastPointOut]
 
@@ -217,16 +221,17 @@ class MapBubbleOut(BaseModel):
     total_cases_this_week: int
     predicted_next_week:   Optional[float] = None
     predicted_peak:        Optional[float] = None
-    risk_level:            str
+    risk_level:            str            # see DashboardOut.risk_source
 
 
 class AlertOut(BaseModel):
-    """One card per neighborhood forecast at moderate or high risk."""
+    """One card per neighborhood at moderate or high risk."""
     neighborhood_id: int
     name:            str
     risk_level:      str
     message:         str
-    week_start:      date            # week of the forecast peak
+    week_start:      date            # week the risk refers to: the as-of week (risk_source "observed")
+                                     # or the forecast peak week ("forecast")
 
 
 class DashboardOut(BaseModel):
@@ -238,6 +243,7 @@ class DashboardOut(BaseModel):
     neighborhoods_on_alert:    int
     mean_predicted_next_weeks: float          # city total, mean over the forecast weeks
     in_sample:                 bool = False   # see ForecastOut.in_sample
+    risk_source:               str = "observed"   # see ForecastOut.risk_source; same for every map bubble and alert
     city_forecast:             list[ForecastPointOut]
     alerts:                    list[AlertOut]
     map:                       list[MapBubbleOut]

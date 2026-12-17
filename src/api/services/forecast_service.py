@@ -21,10 +21,15 @@ each point carries the cases actually observed, when known. If a target
 week falls in the model's training period, `in_sample` is true: the model
 saw that outcome, so the comparison is not a fair test.
 
-Risk: compares the highest forecast week with the area's own weekly history
+Risk: compares a number of weekly cases with the area's own weekly history
 up to the as-of week (settings.risk_percentiles), so the same rule works for
 a small neighborhood and the whole city. Below settings.risk_min_cases the
-risk is always low.
+risk is always low. Which number depends on the configuration (see
+docs/REPRODUCTION.md, "Criteria fixed before the full backtest"): the highest
+forecast week only for configurations listed in settings.risk_forecast_configs,
+which passed the backtest criterion; for every other one, the cases observed
+in the as-of week, and the forecast is shown as experimental. Responses say
+which through `risk_source`.
 
 Forecasts are stored in the forecast table and reused.
 """
@@ -84,6 +89,11 @@ def history_problems(weeks: list[tuple[int, int]], x: np.ndarray, reporting: lis
     return out
 
 
+def forecast_sets_risk(run: RunInfo) -> bool:
+    """True if this configuration passed the backtest criterion and may set the risk level."""
+    return f"{run.input_type}_lag{run.lag}" in settings.risk_forecast_configs
+
+
 def relative_risk(history: np.ndarray, peak: float) -> tuple[str, RiskThresholdsOut]:
     lo_p, hi_p = settings.risk_percentiles
     history = np.asarray(history, dtype=float)
@@ -123,11 +133,16 @@ class ForecastService:
         else:
             rows = await self._split_rows(run, area, as_of_row, city_rows)
 
-        history = [r.cases for r in await self.areas.weekly_cases(area, until=as_of_row.start_date)]
-        peak = max(f.predicted for f, _ in rows[:n_weeks])
-        level, thresholds = relative_risk(history, peak)
+        history_rows = await self.areas.weekly_cases(area, until=as_of_row.start_date)
+        history = [r.cases for r in history_rows]
+        if forecast_sets_risk(run):
+            source, value = "forecast", max(f.predicted for f, _ in rows[:n_weeks])
+        else:
+            source = "observed"
+            value = next((float(r.cases or 0) for r in history_rows if r.start_date == as_of_row.start_date), 0.0)
+        level, thresholds = relative_risk(history, value)
         actual = await self.actual_cases(area, [w for _, w in rows[:n_weeks]])
-        return self._response(run, area, as_of_row, rows[:n_weeks], level, thresholds,
+        return self._response(run, area, as_of_row, rows[:n_weeks], level, thresholds, source,
                               n_neighborhoods=n_neigh if scope == "city" else None,
                               actual=actual, in_sample=await self.in_sample(run, rows[:n_weeks]))
 
@@ -154,7 +169,8 @@ class ForecastService:
         out = {}
         for n in await self.areas.neighborhoods():
             area = Area("neighborhood", n.Neighborhood.id, n.Neighborhood.name, (n.Neighborhood.id,), n.population)
-            out[area.id] = await self._split_rows(run, area, as_of_row, city_rows, shares)
+            out[area.id] = await self._split_rows(run, area, as_of_row, city_rows, shares, commit=False)
+        await self.db.commit()      # one commit for all neighborhoods instead of one each
         return run, as_of_row, n_neigh, city_rows, out
 
     # ── Helpers ───────────────────────────────────────────────────────────────
@@ -267,7 +283,7 @@ class ForecastService:
         return {nid: (v / city if city else 0.0) for nid, v in totals.items()}
 
     async def _split_rows(self, run: RunInfo, area: Area, as_of_row: EpiWeek, city_rows: list,
-                          shares: dict[int, float] | None = None) -> list:
+                          shares: dict[int, float] | None = None, commit: bool = True) -> list:
         district_id = area.id if area.scope == "district" else None
         neighborhood_id = area.id if area.scope == "neighborhood" else None
         stored = await self.forecasts.get(run.model_run_id, as_of_row.id, area.scope, district_id, neighborhood_id)
@@ -287,11 +303,12 @@ class ForecastService:
         ]
         await self.forecasts.replace(run.model_run_id, as_of_row.id, [r for r, _ in rows],
                                      area.scope, district_id, neighborhood_id)
-        await self.db.commit()
+        if commit:
+            await self.db.commit()
         return rows
 
     def _response(self, run: RunInfo, area: Area, as_of: EpiWeek, rows: list, level: str,
-                  thresholds: RiskThresholdsOut, n_neighborhoods: int | None,
+                  thresholds: RiskThresholdsOut, risk_source: str, n_neighborhoods: int | None,
                   actual: dict | None = None, in_sample: bool = False) -> ForecastOut:
         points = [
             ForecastPointOut(
@@ -309,6 +326,6 @@ class ForecastService:
             max_horizon=run.max_horizon, model_version=run.model_version, method=rows[0][0].method,
             as_of=WeekOut(epi_year=as_of.epi_year, epi_week=as_of.epi_week, week_start=as_of.start_date),
             generated_at=_utc(rows[0][0].generated_at), in_sample=in_sample,
-            risk_level=level, risk_thresholds=thresholds,
+            risk_level=level, risk_source=risk_source, risk_thresholds=thresholds,
             series=points,
         )
